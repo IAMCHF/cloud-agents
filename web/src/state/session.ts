@@ -9,6 +9,8 @@ export interface ChatItem {
   id: string;
   type: string;
   text: string;
+  /** 原始 Codex item 字段（命令、输出、文件变更等），仅用于展示。 */
+  details?: Record<string, unknown>;
 }
 
 export interface ThreadSummary {
@@ -104,6 +106,12 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
         text,
       };
       set({ items: [...items, localItem], error: null, diff: "", plan: [] });
+      const threads = get().threads.map((thread) =>
+        thread.id === threadId
+          ? { ...thread, preview: text.slice(0, 80), updatedAt: nowSeconds() }
+          : thread,
+      );
+      set({ threads });
       try {
         const started = await client.request<{ turn?: { id?: string } }>("turn/start", {
           threadId,
@@ -293,7 +301,7 @@ function toChatItem(value: Record<string, unknown>): ChatItem | null {
   if (id === null || type === null) {
     return null;
   }
-  return { id, type, text: itemText(value) };
+  return { id, type, text: itemText(value), details: value };
 }
 
 function itemText(value: Record<string, unknown>): string {

@@ -1,14 +1,18 @@
 @import "tailwindcss";
 
 @theme {
-  --color-background: #0d1117;
-  --color-surface: #161b22;
-  --color-surface-raised: #21262d;
-  --color-border: #30363d;
+  --color-background: #0b0d10;
+  --color-surface: #11151b;
+  --color-surface-raised: #181e26;
+  --color-border: #262c36;
+  --color-border-strong: #3a4350;
   --color-foreground: #e6edf3;
   --color-muted: #8b949e;
-  --color-accent: #2f81f7;
+  --color-accent: #4c8dff;
   --color-accent-foreground: #ffffff;
+  --color-success: #3fb950;
+  --color-warning: #d29922;
+  --color-danger: #f85149;
 }
 
 html,
@@ -22,6 +26,30 @@ body {
   background: var(--color-background);
   color: var(--color-foreground);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+}
+
+::selection {
+  background: rgba(76, 141, 255, 0.35);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--color-border-strong);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .chat-markdown {

@@ -119,6 +119,68 @@ describe("ChatView states", () => {
   });
 });
 
+describe("ChatView task timeline", () => {
+  it("renders the plan ledger and command tool cards", () => {
+    const { transport, store } = setup();
+    act(() => {
+      transport.emit({
+        method: "turn/plan/updated",
+        params: {
+          plan: [
+            { status: "completed", step: "定位问题" },
+            { status: "inProgress", step: "修复" },
+            { status: "pending", step: "测试" },
+          ],
+        },
+      });
+      transport.emit({
+        method: "item/started",
+        params: {
+          item: {
+            id: "cmd-1",
+            type: "commandExecution",
+            command: "pnpm test",
+            cwd: "/workspace",
+            aggregatedOutput: "all green",
+            status: "completed",
+          },
+        },
+      });
+    });
+
+    render(<ChatView store={store} />);
+
+    expect(screen.getByText("本轮计划")).toBeInTheDocument();
+    expect(screen.getByText("1/3")).toBeInTheDocument();
+    expect(screen.getByText("执行命令")).toBeInTheDocument();
+    expect(screen.getByText("$ pnpm test")).toBeInTheDocument();
+    expect(screen.getByText("查看输出")).toBeInTheDocument();
+  });
+
+  it("summarizes file changes and opens the inspector", () => {
+    const { transport, store } = setup();
+    act(() => {
+      transport.emit({
+        method: "item/started",
+        params: {
+          item: { id: "file-1", type: "fileChange", changes: [{ path: "src/a.ts" }] },
+        },
+      });
+      transport.emit({
+        method: "turn/diff/updated",
+        params: { diff: "--- a/demo.txt\n+++ b/demo.txt\n@@ -1 +1 @@\n-old\n+hello" },
+      });
+    });
+
+    render(<ChatView store={store} />);
+
+    expect(screen.getByText("修改文件")).toBeInTheDocument();
+    expect(screen.getByText("src/a.ts")).toBeInTheDocument();
+    expect(screen.getByText("任务完成")).toBeInTheDocument();
+    expect(screen.getByText("demo.txt")).toBeInTheDocument();
+  });
+});
+
 describe("ChatView side panels", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

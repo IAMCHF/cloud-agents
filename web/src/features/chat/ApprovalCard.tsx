@@ -17,7 +17,7 @@ export function ApprovalCard({
   // 大段工具参数在卡片内部滚动，标题与操作按钮保持可见。
   return (
     <div
-      className={`approval-inline relative z-2 col-start-1 mx-auto w-[min(800px,calc(100%_-_48px))] min-w-0 rounded-lg border border-border bg-surface px-4 py-3 ${constrainHeight ? "flex max-h-[min(640px,80dvh)] flex-col overflow-hidden" : ""}`}
+      className={`relative z-2 w-full min-w-0 rounded-lg border border-border/60 bg-surface px-3 py-2.5 ${constrainHeight ? "flex max-h-[min(640px,80dvh)] flex-col overflow-hidden" : ""}`}
       role="alert"
       aria-label={label}
     >
@@ -26,7 +26,7 @@ export function ApprovalCard({
         <span>{label}</span>
       </div>
       <p
-        className={`mt-1.5 whitespace-pre-wrap text-sm font-medium leading-6 text-foreground [overflow-wrap:anywhere] ${constrainHeight ? "max-h-[12dvh] shrink-0 overflow-y-auto overscroll-contain" : ""}`}
+        className={`mt-1.5 whitespace-pre-wrap font-mono text-[12px] leading-6 text-foreground [overflow-wrap:anywhere] ${constrainHeight ? "max-h-[12dvh] shrink-0 overflow-y-auto overscroll-contain" : ""}`}
       >
         {question}
       </p>

@@ -51,10 +51,10 @@ Web 前端（同一协议的渲染层，WSS）──────────┘ 
 1. **隔离单位 = 活跃会话，不是用户。** 计算与存储分离：用户卷持久化，容器只是临时计算壳。**活跃会话**指容器存活的会话（含跑 turn 与短暂空闲，空闲超时窗口 P3 T2 定），密度模型按此口径埋点。**同用户多活跃会话**：每会话独立工作区卷 + 独立 `CODEX_HOME` 状态卷（P3 T1 落地为 `ws-<session>` / `state-<session>`），避免并发写同一 SQLite/工作区；P1 先以「同用户单活跃」准入兜底。
 2. **逻辑冻结优先于物理休眠。** codex 全部状态在磁盘（rollout + workspace）：空闲 → 销毁容器保留卷；回来 → 新沙箱挂卷 + `thread/resume` 恢复（**冷恢复实验已通过**：2026-11-18 开发机实测建沙箱 5.5s + resume 0.67s 回放历史并真实续聊，「秒级」在小历史下成立，见实施计划 §7 L4 与 [实验记录](tests/2026-11-18-P1-冷恢复实验.md)；**产品化已落地**：2026-11-20 P3 T1 将 `CODEX_HOME` 落独立状态卷（host `<root>/<session>.state` / PVC `state-<session>`），新增 `idle`/`sleeping` 状态与 `POST /sessions/{id}/sleep|resume`，恢复时重新准入并轮换 token，客户端仍用原生 `thread/resume`，见 [验证记录](tests/2026-11-20-P3-冷恢复验证.md)）。仅「需保活 dev server 预览」的会话用 OpenSandbox 物理暂停/恢复；Docker 模式 pause→resume→`thread/resume` 续聊已实测可用（2026-11-18），**pause 语义仍未定论**（freezer 保内存 vs checkpoint 落盘），若保内存则保活会话须计入容量预算。空闲自动销毁已在 P3 T2 落地（默认 15 分钟）；预热池不采用（见下条）。**卷归档** 由 P3 T3 落地：只归档 `ended` 且超过保留期的会话，host 直接 tar、PVC 用短生命周期归档沙箱 + OpenSandbox 端口代理下载/上传，归档到控制面独立 `/archive` PVC；默认 dry-run，不自动删源卷，见 [验证记录](tests/2026-11-20-P3-卷归档验证.md)。
 3. **预热池不采用（2026-11-20 spike 结论）。** 原设想 3–5 个预装工具链空白沙箱抵消冷启动；实测 OpenSandbox `extensions.poolRef` 明确拒绝 `volumes` 与 `networkPolicy`（池 Pod 预创建），无法满足每会话工作区/状态卷与 egress 默认拒绝，故降级为**镜像预拉 + 创建耗时指标**（`cloud_agents_sandbox_create_seconds`）。空闲销毁（无客户端、无进行中 turn，默认 15 分钟）与审批超时（`*requestApproval` 默认 5 分钟自动 decline）由控制面 sweeper 实现，见 [验证记录](tests/2026-11-20-P3-空闲销毁与预热池验证.md)。
-4. **凭据不进沙箱。** 沙箱内只有受限网关 token；审计/配额/断供在 LLM 网关一处实现。网关 token/URL 经环境变量或 tmpfs 临时配置注入，**不写持久化用户卷**（避免落 NAS 且跨会话残留）；网关即便 P1 无计量也须校验会话 token。
+4. **凭据不进沙箱。** 沙箱内只有受限网关 token；审计/配额/断供在 LLM 网关一处实现。网关 token/URL 经环境变量或 tmpfs 临时配置注入，**不写持久化用户卷**（避免落 NAS 且跨会话残留）；网关即便 P1 无计量也须校验会话 token。**多供应商（P5）**：管理员在控制面维护供应商与模型目录，供应商 API key 以 AES-256-GCM 加密落库，主密钥只从环境变量 `LLM_PROVIDER_SECRET_KEY` 读取；浏览器只看到 `has_api_key`，沙箱仍只拿会话 token；网关按请求 `model` 精确匹配启用供应商并注入对应密钥，未命中回落全局上游。
 5. **协议即接口。** 任务执行协议对客户端和 Web 只用原生 Codex JSON-RPC；控制面只做信封（认证/路由/审计）。管理/辅助面 API（台账、休眠状态、execd 终端/文件、预览）另行定义并最小化。传输用 stdio + 自建桥接，不用 app-server 实验性 WebSocket。
 6. **版本固定 + CI 协议校验。** pin codex 二进制版本；`app-server generate-json-schema` 产物入库，经 json-schema-to-typescript 生成 TS 绑定入 CI 漂移校验（2026-11-17 修正：generate-ts 在 codex 主仓查无实据，改用客户端已验证的 schema 流程）。
-7. **审批流。** `requestApproval` 转发前端/客户端弹窗；断线重连的审批重放由桥接缓存 pending 请求实现（同沙箱重连时 bridge↔codex stdio 不断，pending 审批握在桥接手里；**该路线已实测生效**：T3 集成测试 + 真机浏览器刷新重连补发，2026-11-18，不再依赖「app-server 原生重放」核实）。真 codex 每进程只允许一次 initialize，重连时由桥接缓存首次结果本地应答（真机实测修复）。无人在线时按策略挂起或超时拒绝（可配）。
+7. **审批流。** `requestApproval` 转发前端/客户端弹窗；断线重连的审批重放由桥接缓存 pending 请求实现（同沙箱重连时 bridge↔codex stdio 不断，pending 审批握在桥接手里；**该路线已实测生效**：T3 集成测试 + 真机浏览器刷新重连补发，2026-11-18，不再依赖「app-server 原生重放」核实）。真 codex 每进程只允许一次 initialize，重连时由桥接缓存首次结果本地应答（真机实测修复）。无人在线时按策略挂起或超时拒绝（可配）。**审批模式（P5）**：Web 暴露原生 `approvalPolicy` 的 `on-request`（逐次请求）与 `never`（完全访问，二次确认），随 `thread/start`、`thread/resume`、`turn/start` 下发；不改变部署的 `CODEX_SANDBOX_MODE`，沙箱权限仍由控制面配置决定。
 
 ## 5. 客户端接入（给客户端团队的一页纸）
 
@@ -76,6 +76,7 @@ OpenSandbox 及一切服务端组件对客户端不可见。联动：同一控�
 - 隔离强度：内网认证员工威胁模型下容器级起步，需加强上 gVisor（无 KVM 依赖）；不上 Kata/microVM（内网 VM 无嵌套虚拟化）。
 - 部署机代理：控制面 httpx 默认读系统代理（trust_env），内网部署机须无系统代理或显式设 NO_PROXY，防流量经代理外泄（C5）；测试已在 conftest 固定 NO_PROXY，门禁不依赖开发机代理设置（2026-11-18）。
 - 审计：控制面落盘全部会话事件与审批记录（批量/异步写入，吞吐见实施计划）；审计库集中全量提示词/代码，须最小权限访问 + 静态加密。P1 已落审计队列批量写（可丢弃并计数）；静态加密/最小权限进安全评审。
+- 管理面与供应商密钥（P5）：`/api/admin/providers` 仅 `ADMIN_SUBJECTS` 中的 OIDC subject 可写（token 模式默认 `P1_OWNER`）；供应商 API key 只以 AES-256-GCM 密文落库，主密钥 `LLM_PROVIDER_SECRET_KEY` 只从环境变量读取且不入库；列表接口只返回 `has_api_key`；网关对供应商 `base_url` 校验 http/https、禁止 userinfo/query/fragment，配置 `LLM_UPSTREAM_ALLOW_HOSTS` 时强制主机白名单；附件上传限制单文件 20MiB 并落固定工作区隐藏目录，文件名清理防路径穿越。
 
 ## 7. 风险与对策
 

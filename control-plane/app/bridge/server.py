@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from app.auth import OidcError, OidcProvider
 from app.bridge.hub import (
     CLOSE_FORBIDDEN,
     CLOSE_NO_BRIDGE,
+    CLOSE_SESSION_IDLE,
     CLOSE_UNAUTHORIZED,
     HubError,
     SessionChannel,
@@ -18,6 +20,7 @@ from app.bridge.hub import (
 )
 from app.config import Settings
 from app.ledger import Ledger
+from app.sandbox.manager import SandboxManager
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +136,22 @@ async def client_endpoint(
     if channel.bridge is None:
         await hub.wait_bridge(channel, _BRIDGE_WAIT_SECONDS)
     if channel.bridge is None:
+        manager = getattr(websocket.app.state, "manager", None)
+        if isinstance(manager, SandboxManager):
+            alive = await manager.reconcile_session(session_id)
+            if alive is False:
+                hub.drop_if_idle(session_id)
+                await websocket.accept()
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "method": "error",
+                            "params": {"message": "会话已休眠，请恢复后重新打开"},
+                        }
+                    )
+                )
+                await websocket.close(code=CLOSE_SESSION_IDLE, reason="sandbox exited")
+                return
         # 未 accept 直接关闭 → HTTP 403。Ingress 配了 proxy-next-upstream http_403，
         # 会换一个副本重试，直到找到持有该会话桥接的副本（多副本下桥接只在一个副本）。
         hub.drop_if_idle(channel.session_id)

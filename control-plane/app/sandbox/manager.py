@@ -241,6 +241,31 @@ class SandboxManager:
             await self._hub.close_clients(channel, code=code, reason=reason)
         self._hub.remove(session_id)
 
+    async def reconcile_session(self, session_id: str) -> bool | None:
+        """单会话对账：running 但沙箱已退出 → idle。
+
+        返回 True=沙箱仍 Running，False=已转 idle，None=无法判定/不是 running 会话。
+        """
+        record = await self._ledger.get(session_id)
+        if record is None or record.status != "running" or record.sandbox_id is None:
+            return None
+        try:
+            info = await self._client.get(record.sandbox_id)
+        except SandboxNotFoundError:
+            info = None
+        except OpenSandboxError:
+            logger.warning("会话 %s 沙箱状态查询失败，保留 running", session_id)
+            return None
+        if info is not None and info.running:
+            return True
+        if await self._ledger.mark_idle(session_id, "sandbox_exited"):
+            self._ledger.submit_event(
+                session_id,
+                "session.exited",
+                {"sandbox_state": info.state if info is not None else "missing"},
+            )
+        return False
+
     async def on_bridge_detached(self, session_id: str) -> None:
         """桥接断开 → 查沙箱状态：仍 Running 视为网络抖动，已退出则转 idle 供冷恢复。"""
         record = await self._ledger.get(session_id)

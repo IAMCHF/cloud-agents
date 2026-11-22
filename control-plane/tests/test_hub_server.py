@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from app.bridge.hub import (
+    CLOSE_SESSION_IDLE,
     CLOSE_SLOW_CLIENT,
     CLOSE_UNAUTHORIZED,
     AuditHook,
@@ -20,6 +21,8 @@ from app.bridge.hub import (
 from app.config import Settings
 from app.ledger import Database, Ledger
 from app.main import create_app
+from tests.fakes.components import build_test_components
+from tests.fakes.opensandbox import FakeOpenSandbox
 
 TOKEN = "session-token"
 APPROVAL = json.dumps(
@@ -288,3 +291,38 @@ def test_client_without_bridge_is_rejected_before_upgrade() -> None:
             with client.websocket_connect(f"/ws/session/s1?token={TOKEN}"):
                 pass
     assert exc_info.value.code == 1013
+
+
+def test_client_with_dead_sandbox_marks_idle_and_reports(tmp_path: Path) -> None:
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'dead.db'}",
+        public_base_url="http://127.0.0.1:1",
+    )
+
+    async def _seed() -> None:
+        database = Database(settings.database_url)
+        await database.create_schema()
+        ledger = Ledger(database, flush_interval=0.01)
+        await ledger.start()
+        await ledger.create_session(
+            session_id="s-dead", owner="alice", token="tok-dead", tenant_id="default"
+        )
+        await ledger.mark_running("s-dead", "sandbox-dead")
+        await ledger.stop()
+        await database.dispose()
+
+    asyncio.run(_seed())
+    hub = SessionHub()
+    osb = FakeOpenSandbox(state="Terminated", sandbox_id="sandbox-dead")
+
+    async def factory(resolved: Settings, resolved_hub: SessionHub) -> Any:
+        return await build_test_components(resolved, resolved_hub, osb=osb)
+
+    with TestClient(create_app(settings=settings, hub=hub, components_factory=factory)) as client:
+        with client.websocket_connect("/ws/session/s-dead?token=tok-dead") as websocket:
+            message = json.loads(websocket.receive_text())
+            assert message["method"] == "error"
+            assert "休眠" in message["params"]["message"]
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                websocket.receive_text()
+        assert exc_info.value.code == CLOSE_SESSION_IDLE

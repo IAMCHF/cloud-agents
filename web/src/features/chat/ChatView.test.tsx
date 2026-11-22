@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -196,6 +196,32 @@ describe("ChatView settings and provider models", () => {
     await userEvent.click(screen.getByRole("button", { name: "打开设置" }));
 
     expect(screen.getByRole("dialog", { name: "设置" })).toBeInTheDocument();
+  });
+
+  it("collapses the sidebar and toggles the inspector", async () => {
+    const { store } = setup();
+    render(<ChatView store={store} />);
+
+    expect(screen.getByLabelText("搜索任务")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "切换任务列表" }));
+    expect(screen.queryByLabelText("搜索任务")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "关闭检查器" }));
+    expect(screen.queryByRole("button", { name: "Diff" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "切换检查器" }));
+    expect(screen.getByRole("button", { name: "Diff" })).toBeInTheDocument();
+  });
+
+  it("resizes the inspector by dragging its separator", () => {
+    const { store } = setup();
+    render(<ChatView store={store} />);
+
+    const separator = screen.getByLabelText("调整检查器宽度");
+    fireEvent.pointerDown(separator, { clientX: 700 });
+    fireEvent.pointerMove(window, { clientX: 600 });
+    fireEvent.pointerUp(window);
+
+    expect(separator.closest("aside")?.style.width).toBe("580px");
   });
 
   it("merges provider models into the model menu", async () => {

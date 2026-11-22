@@ -34,6 +34,17 @@ function emptyDraft(): ProviderDraft {
   };
 }
 
+const ADMIN_TOKEN_KEY = "cloud-agents.admin.token";
+
+function adminToken(): string | null {
+  const oidc = getAccessToken();
+  if (oidc !== null) {
+    return oidc;
+  }
+  const stored = window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
+  return stored === null || stored === "" ? null : stored;
+}
+
 export function ProviderSettings({
   httpOrigin,
   onChanged,
@@ -47,12 +58,13 @@ export function ProviderSettings({
   const [draft, setDraft] = useState<ProviderDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [tokenInput, setTokenInput] = useState("");
 
   const load = useCallback(async () => {
-    const token = getAccessToken();
+    const token = adminToken();
     if (token === null) {
       setProviders([]);
-      setError("请使用企业账号登录后管理模型供应商");
+      setError(null);
       return;
     }
     try {
@@ -60,6 +72,9 @@ export function ProviderSettings({
       setError(null);
     } catch (cause) {
       setProviders([]);
+      if (cause instanceof ApiError && cause.status === 401 && getAccessToken() === null) {
+        window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+      }
       setError(errorText(cause));
     }
   }, [httpOrigin]);
@@ -72,9 +87,9 @@ export function ProviderSettings({
     if (draft === null) {
       return;
     }
-    const token = getAccessToken();
+    const token = adminToken();
     if (token === null) {
-      setError("请使用企业账号登录后管理模型供应商");
+      setError("请先完成管理员登录");
       return;
     }
     setSaving(true);
@@ -105,9 +120,9 @@ export function ProviderSettings({
   };
 
   const remove = async (providerId: string) => {
-    const token = getAccessToken();
+    const token = adminToken();
     if (token === null) {
-      setError("请使用企业账号登录后管理模型供应商");
+      setError("请先完成管理员登录");
       return;
     }
     try {
@@ -124,12 +139,9 @@ export function ProviderSettings({
   return (
     <section className="space-y-3">
       <header className="flex items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">模型供应商</h3>
-          <p className="mt-1 text-[11px] text-muted">
-            供应商密钥只加密存放在控制面，浏览器与沙箱不可见；模型 ID 供输入区选择。
-          </p>
-        </div>
+        <p className="text-[11px] leading-relaxed text-muted">
+          供应商密钥只加密存放在控制面，浏览器与沙箱不可见；模型 ID 供输入区选择。
+        </p>
         <div className="flex shrink-0 gap-1.5">
           <button
             type="button"
@@ -168,6 +180,49 @@ export function ProviderSettings({
         <p className="rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-xs text-success">
           {notice}
         </p>
+      ) : null}
+
+      {adminToken() === null ? (
+        <form
+          aria-label="管理员登录"
+          className="space-y-2 rounded-xl border border-border bg-background/50 p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = tokenInput.trim();
+            if (value === "") {
+              return;
+            }
+            window.sessionStorage.setItem(ADMIN_TOKEN_KEY, value);
+            setTokenInput("");
+            setNotice(null);
+            setError(null);
+            void load();
+          }}
+        >
+          <p className="text-[11px] leading-relaxed text-muted">
+            未检测到企业登录。开发环境可输入 P1_AUTH_TOKEN 管理供应商；令牌只保存在本标签页。
+          </p>
+          <div className="flex gap-2">
+            <input
+              aria-label="管理员访问令牌"
+              type="password"
+              autoComplete="off"
+              className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground outline-none focus:border-border-strong"
+              placeholder="管理员访问令牌"
+              value={tokenInput}
+              onChange={(event) => {
+                setTokenInput(event.target.value);
+              }}
+            />
+            <button
+              type="submit"
+              className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-raised disabled:opacity-40"
+              disabled={tokenInput.trim() === ""}
+            >
+              使用令牌
+            </button>
+          </div>
+        </form>
       ) : null}
 
       {draft !== null ? (

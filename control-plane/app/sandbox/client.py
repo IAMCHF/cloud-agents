@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,6 +167,7 @@ class OpenSandboxClient:
         *,
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
+        files: dict[str, tuple[str, bytes, str]] | None = None,
         timeout: float = 30.0,
     ) -> httpx.Response:
         endpoint = await self.endpoint(sandbox_id, 44772)
@@ -179,7 +181,7 @@ class OpenSandboxClient:
             timeout=timeout,
             transport=self._execd_transport,
         ) as client:
-            return await client.request(method, path, params=params, json=json_body)
+            return await client.request(method, path, params=params, json=json_body, files=files)
 
     async def execd_list_directory(self, sandbox_id: str, path: str) -> list[dict[str, Any]]:
         response = await self._execd_request(
@@ -206,6 +208,32 @@ class OpenSandboxClient:
         if len(content) > max_bytes:
             raise OpenSandboxError(f"文件超过预览上限 {max_bytes} 字节")
         return content
+
+    async def execd_upload_file(
+        self,
+        sandbox_id: str,
+        path: str,
+        *,
+        filename: str,
+        content: bytes,
+        content_type: str = "application/octet-stream",
+    ) -> None:
+        """execd 文件上传：metadata 描述目标路径，file 为内容（multipart）。"""
+        metadata = json.dumps({"path": path}).encode()
+        response = await self._execd_request(
+            sandbox_id,
+            "POST",
+            "/files/upload",
+            files={
+                "metadata": ("metadata.json", metadata, "application/json"),
+                "file": (filename, content, content_type),
+            },
+            timeout=60.0,
+        )
+        if response.status_code not in {200, 201, 204}:
+            raise OpenSandboxError(
+                f"上传文件失败 HTTP {response.status_code}: {response.text[:200]}"
+            )
 
     async def execd_create_pty(self, sandbox_id: str) -> str:
         response = await self._execd_request(sandbox_id, "POST", "/pty", json_body={})

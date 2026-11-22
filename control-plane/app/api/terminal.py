@@ -1,17 +1,28 @@
-"""Web 终端与文件树：execd 管理面代理（不属于 Codex 执行协议）。
+"""Web 终端、文件树与附件上传：execd 管理面代理（不属于 Codex 执行协议）。
 
 - `WS /api/sessions/{id}/terminal?token=...`：浏览器 ↔ 控制面 ↔ execd PTY。
 - `GET /api/sessions/{id}/files?path=...`：列目录。
 - `GET /api/sessions/{id}/file?path=...`：读取文本文件（预览上限 512KiB）。
+- `POST /api/sessions/{id}/uploads?token=...`：上传附件到工作区固定隐藏目录。
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-from typing import Any
+import uuid
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import PlainTextResponse
 from starlette.websockets import WebSocketState
 
@@ -25,6 +36,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/sessions", tags=["terminal"])
 
 _EXECD_PORT = 44772
+_UPLOAD_CHUNK = 1 << 20
+_MAX_FILENAME = 120
 
 
 def _strip_execd_frames(data: bytes) -> bytes | None:
@@ -34,6 +47,28 @@ def _strip_execd_frames(data: bytes) -> bytes | None:
     if data[:1] == b"\x03":
         return None
     return data
+
+
+def _safe_filename(filename: str | None) -> str:
+    """只保留文件名部分并清理特殊字符，防路径穿越与不可见字符。"""
+    base = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lstrip(".")
+    cleaned = "".join(
+        char if (char.isalnum() or char in "._- ()") else "_" for char in base
+    ).strip()
+    if cleaned in {"", ".", ".."}:
+        return "file"
+    return cleaned[:_MAX_FILENAME]
+
+
+async def _read_upload(file: UploadFile, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(_UPLOAD_CHUNK):
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"文件超过上传上限 {max_bytes} 字节")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.get("/{session_id}/files")
@@ -70,6 +105,44 @@ async def read_file(
     except OpenSandboxError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return PlainTextResponse(content.decode("utf-8", errors="replace"))
+
+
+@router.post("/{session_id}/uploads")
+async def upload_file(
+    session_id: str,
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    token: str = Query(default=""),
+) -> dict[str, Any]:
+    """上传附件到工作区隐藏目录；返回沙箱内绝对路径供 codex localImage/mention 引用。"""
+    components = components_from(request)
+    record = await running_record_by_token(components, hub_from(request), session_id, token)
+    if record.sandbox_id is None:  # pragma: no cover - 由 running_record_by_token 保证
+        raise HTTPException(status_code=409, detail="会话未运行，请先恢复会话")
+    settings = components.settings
+    name = _safe_filename(file.filename)
+    try:
+        content = await _read_upload(file, settings.upload_max_bytes)
+    finally:
+        await file.close()
+    if not content:
+        raise HTTPException(status_code=400, detail="文件为空")
+    directory = (
+        f"{settings.workspace_mount_path.rstrip('/')}/"
+        f"{settings.upload_subdir.strip('/')}/{uuid.uuid4().hex}"
+    )
+    path = f"{directory}/{name}"
+    try:
+        await components.client.execd_upload_file(
+            record.sandbox_id,
+            path,
+            filename=name,
+            content=content,
+            content_type=file.content_type or "application/octet-stream",
+        )
+    except OpenSandboxError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"path": path, "name": name, "size": len(content)}
 
 
 @router.websocket("/{session_id}/terminal")

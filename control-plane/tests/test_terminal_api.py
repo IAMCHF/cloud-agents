@@ -43,7 +43,7 @@ class FakeExecd:
         return handler(request)
 
 
-def _settings(tmp_path: Path) -> Settings:
+def _settings(tmp_path: Path, *, upload_max_bytes: int = 20 * 1024 * 1024) -> Settings:
     return Settings(
         public_base_url="http://cp:8000",
         p1_auth_token=OWNER_TOKEN,
@@ -56,11 +56,18 @@ def _settings(tmp_path: Path) -> Settings:
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'terminal-api.db'}",
         volume_backend="host",
         execd_access_token=EXECD_TOKEN,
+        upload_max_bytes=upload_max_bytes,
     )
 
 
-def _client(tmp_path: Path, osb: FakeOpenSandbox, execd: FakeExecd) -> TestClient:
-    settings = _settings(tmp_path)
+def _client(
+    tmp_path: Path,
+    osb: FakeOpenSandbox,
+    execd: FakeExecd,
+    *,
+    upload_max_bytes: int = 20 * 1024 * 1024,
+) -> TestClient:
+    settings = _settings(tmp_path, upload_max_bytes=upload_max_bytes)
 
     async def factory(resolved: Settings, hub: SessionHub) -> Components:
         return await build_test_components(
@@ -144,6 +151,98 @@ def test_file_errors_map_to_502(tmp_path: Path) -> None:
             f"/api/sessions/{session_id}/files", params={"token": token, "path": "/workspace"}
         )
         assert asleep.status_code == 409
+
+
+def test_upload_writes_attachment_through_execd(tmp_path: Path) -> None:
+    osb = FakeOpenSandbox()
+    execd = FakeExecd()
+    execd.routes["/files/upload"] = lambda _: httpx.Response(200, json={"data": None})
+    with _client(tmp_path, osb, execd) as client:
+        session_id, token = _create_session(client)
+
+        response = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            params={"token": token},
+            files={"file": ("notes.txt", b"hello attachment", "text/plain")},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["name"] == "notes.txt"
+        assert body["size"] == len(b"hello attachment")
+        assert body["path"].startswith("/workspace/.cloud-agents/uploads/")
+        assert body["path"].endswith("/notes.txt")
+
+        upload = execd.requests[-1]
+        assert upload.url.path == "/files/upload"
+        assert upload.headers["X-EXECD-ACCESS-TOKEN"] == EXECD_TOKEN
+        assert "multipart/form-data" in upload.headers["content-type"]
+        payload = upload.content
+        assert b'name="metadata"' in payload
+        assert b'name="file"' in payload
+        assert b"hello attachment" in payload
+        metadata = payload.split(b'name="metadata"', 1)[1]
+        assert b'"path": "/workspace/.cloud-agents/uploads/' in metadata
+
+
+def test_upload_sanitizes_filename(tmp_path: Path) -> None:
+    osb = FakeOpenSandbox()
+    execd = FakeExecd()
+    execd.routes["/files/upload"] = lambda _: httpx.Response(200, json={"data": None})
+    with _client(tmp_path, osb, execd) as client:
+        session_id, token = _create_session(client)
+
+        response = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            params={"token": token},
+            files={"file": ("../../evil name?.txt", b"x", "text/plain")},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["name"] == "evil name_.txt"
+        assert ".." not in body["path"].split("/.cloud-agents/", 1)[1]
+
+
+def test_upload_rejects_empty_and_oversized_files(tmp_path: Path) -> None:
+    osb = FakeOpenSandbox()
+    execd = FakeExecd()
+    with _client(tmp_path, osb, execd, upload_max_bytes=4) as client:
+        session_id, token = _create_session(client)
+        empty = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            params={"token": token},
+            files={"file": ("empty.txt", b"", "text/plain")},
+        )
+        assert empty.status_code == 400
+
+        oversized = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            params={"token": token},
+            files={"file": ("big.txt", b"12345", "text/plain")},
+        )
+        assert oversized.status_code == 413
+        assert all(request.url.path != "/files/upload" for request in execd.requests)
+
+
+def test_upload_requires_token_and_maps_execd_errors(tmp_path: Path) -> None:
+    osb = FakeOpenSandbox()
+    execd = FakeExecd()
+    execd.routes["/files/upload"] = lambda _: httpx.Response(500, text="boom")
+    with _client(tmp_path, osb, execd) as client:
+        session_id, token = _create_session(client)
+        unauthorized = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            files={"file": ("notes.txt", b"x", "text/plain")},
+        )
+        assert unauthorized.status_code == 401
+
+        failed = client.post(
+            f"/api/sessions/{session_id}/uploads",
+            params={"token": token},
+            files={"file": ("notes.txt", b"x", "text/plain")},
+        )
+        assert failed.status_code == 502
 
 
 def test_terminal_relays_text_bytes_and_drops_control_frames(

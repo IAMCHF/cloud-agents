@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     sandbox_timeout_seconds: int = 3600
     sandbox_start_timeout_seconds: float = 90.0
     max_active_sessions: int = 24
+    # 附件上传：单文件上限与工作区内固定存放目录（相对 workspace_mount_path）。
+    upload_max_bytes: int = 20 * 1024 * 1024
+    upload_subdir: str = ".cloud-agents/uploads"
+
     # execd 直连（终端/文件）可选的访问 token；OpenSandbox 未启用鉴权时留空。
     execd_access_token: str = ""
     # 应用预览：子域反代 `<session>--<port>.preview.<base>`；base 留空禁用。

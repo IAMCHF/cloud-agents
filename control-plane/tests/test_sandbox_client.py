@@ -142,6 +142,35 @@ async def test_execd_methods_use_direct_endpoint_and_token() -> None:
     assert seen[0].url.params["path"] == "/workspace"
 
 
+async def test_execd_upload_sends_metadata_and_file_parts() -> None:
+    seen: list[httpx.Request] = []
+
+    def execd_handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/files/upload" and request.method == "POST":
+            return httpx.Response(200, json={"data": None})
+        return httpx.Response(404)
+
+    client = _execd_client(httpx.MockTransport(execd_handler))
+    try:
+        await client.execd_upload_file(
+            "sb-1",
+            "/workspace/.cloud-agents/uploads/u1/notes.txt",
+            filename="notes.txt",
+            content=b"hello",
+            content_type="text/plain",
+        )
+    finally:
+        await client.aclose()
+
+    assert seen[0].url.path == "/files/upload"
+    assert seen[0].headers["X-EXECD-ACCESS-TOKEN"] == "secret"
+    assert b'name="metadata"' in seen[0].content
+    assert b'"path": "/workspace/.cloud-agents/uploads/u1/notes.txt"' in seen[0].content
+    assert b'name="file"' in seen[0].content
+    assert b"hello" in seen[0].content
+
+
 async def test_execd_errors_surface_and_delete_is_best_effort() -> None:
     def execd_handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path

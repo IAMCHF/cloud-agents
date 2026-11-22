@@ -9,7 +9,7 @@ from app.bootstrap import Components
 from app.bridge.hub import SessionHub
 from app.config import Settings
 from app.ledger import Database, Ledger
-from app.llm_gateway import LlmGateway
+from app.llm_gateway import LlmGateway, ProviderService
 from app.metrics import Metrics
 from app.sandbox import IdleSweeper, OpenSandboxClient, SandboxManager
 from tests.fakes.opensandbox import FakeOpenSandbox
@@ -45,12 +45,14 @@ async def build_test_components(
         metrics=metrics,
     )
     sweeper = IdleSweeper(hub=hub, manager=manager, settings=settings, metrics=metrics)
+    providers = ProviderService(ledger=ledger, settings=settings)
     gateway = LlmGateway(
         upstream_base_url=settings.llm_upstream_base_url,
         api_key=settings.llm_api_key,
         ledger=ledger,
         transport=llm_transport,
         metrics=metrics,
+        providers=providers,
     )
     return Components(
         settings=settings,
@@ -60,6 +62,7 @@ async def build_test_components(
         client=client,
         manager=manager,
         gateway=gateway,
+        providers=providers,
         metrics=metrics,
         sweeper=sweeper,
         archive=archive,

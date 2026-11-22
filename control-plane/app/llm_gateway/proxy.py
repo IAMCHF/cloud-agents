@@ -22,6 +22,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
 from app.ledger import Ledger, SessionRecord
+from app.llm_gateway.providers import ProviderKeyUnavailableError, ProviderService
 from app.metrics import Metrics
 
 logger = logging.getLogger(__name__)
@@ -125,12 +126,14 @@ class LlmGateway:
         timeout: float = 600.0,
         transport: httpx.AsyncBaseTransport | None = None,
         metrics: Metrics | None = None,
+        providers: ProviderService | None = None,
     ) -> None:
         self._upstream_base_url = upstream_base_url.rstrip("/")
         self._api_key = api_key
         self._ledger = ledger
         self._client = httpx.AsyncClient(timeout=timeout, transport=transport)
         self._metrics = metrics
+        self._providers = providers
         self._requests = 0
 
     @property
@@ -139,7 +142,7 @@ class LlmGateway:
 
     @property
     def configured(self) -> bool:
-        return bool(self._upstream_base_url)
+        return bool(self._upstream_base_url) or self._providers is not None
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -155,16 +158,25 @@ class LlmGateway:
         if rejection is not None:
             return rejection
 
-        url = f"{self._upstream_base_url}/{path.lstrip('/')}"
+        body = await request.body()
+        model = _request_model(body)
+        try:
+            target = await self._resolve_target(model)
+        except ProviderKeyUnavailableError as exc:
+            logger.warning("LLM 供应商密钥不可用：%s", exc)
+            return _json_error(503, "provider key unavailable")
+        if target is None:
+            return _json_error(503, "LLM upstream not configured")
+        upstream_base_url, api_key = target
+
+        url = f"{upstream_base_url}/{path.lstrip('/')}"
         headers = {
             name: value
             for name, value in request.headers.items()
             if name.lower() not in _HOP_HEADERS
         }
-        if self._api_key:
-            headers["authorization"] = f"Bearer {self._api_key}"
-        body = await request.body()
-        model = _request_model(body)
+        if api_key:
+            headers["authorization"] = f"Bearer {api_key}"
         upstream_request = self._client.build_request(
             request.method,
             url,
@@ -213,6 +225,16 @@ class LlmGateway:
             headers=response_headers,
             background=BackgroundTask(upstream_response.aclose),
         )
+
+    async def _resolve_target(self, model: str) -> tuple[str, str] | None:
+        """按模型匹配启用供应商；未命中回落全局上游（兼容单上游部署）。"""
+        if self._providers is not None:
+            credentials = await self._providers.credentials_for_model(model)
+            if credentials is not None:
+                return credentials.base_url, credentials.api_key
+        if self._upstream_base_url:
+            return self._upstream_base_url, self._api_key
+        return None
 
     async def _check_budget(self, tenant_id: str) -> Response | None:
         """租户月度 token 预算（0 = 不限）：已用量达到预算即拒绝转发。"""

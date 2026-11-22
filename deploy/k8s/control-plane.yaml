@@ -70,6 +70,12 @@ spec:
                 secretKeyRef:
                   name: cloud-agents-secrets
                   key: llm-api-key
+            - name: LLM_PROVIDER_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-agents-secrets
+                  key: llm-provider-secret-key
+                  optional: true
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:

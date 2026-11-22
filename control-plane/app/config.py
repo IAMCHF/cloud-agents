@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     llm_upstream_base_url: str = ""
     llm_api_key: str = ""
     llm_timeout_seconds: float = 600.0
+    # 多供应商（P5）：供应商密钥 AES-256-GCM 主密钥（base64 32 字节），仅环境变量。
+    llm_provider_secret_key: str = ""
+    # 管理员 subject 白名单（逗号分隔）；token 模式留空时默认 P1_OWNER。
+    admin_subjects: str = ""
+    # 供应商 base_url 主机白名单（逗号分隔 host 或 host:port）；留空不限制。
+    llm_upstream_allow_hosts: str = ""
 
     # 台账/审计。
     database_url: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/cloud_agents"
@@ -112,6 +118,21 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
+
+    @property
+    def admin_subject_set(self) -> set[str]:
+        subjects = {item.strip() for item in self.admin_subjects.split(",") if item.strip()}
+        if not subjects and self.auth_mode == "token":
+            subjects.add(self.p1_owner)
+        return subjects
+
+    @property
+    def llm_allow_host_set(self) -> set[str]:
+        return {
+            item.strip().lower()
+            for item in self.llm_upstream_allow_hosts.split(",")
+            if item.strip()
+        }
 
     @property
     def websocket_base_url(self) -> str:

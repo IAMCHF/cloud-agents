@@ -10,7 +10,7 @@ from app.archive import ArchiveService
 from app.bridge.hub import SessionHub
 from app.config import Settings
 from app.ledger import Database, Ledger
-from app.llm_gateway import LlmGateway
+from app.llm_gateway import LlmGateway, ProviderService
 from app.metrics import Metrics
 from app.sandbox import IdleSweeper, OpenSandboxClient, SandboxManager
 
@@ -26,6 +26,7 @@ class Components:
     client: OpenSandboxClient
     manager: SandboxManager
     gateway: LlmGateway
+    providers: ProviderService
     metrics: Metrics
     sweeper: IdleSweeper
     archive: ArchiveService
@@ -65,12 +66,14 @@ async def build_components(settings: Settings, hub: SessionHub) -> Components:
     reconciled = await manager.reconcile_running()
     if reconciled:
         logger.warning("启动对账：%s 个会话已转为 idle（沙箱不存在）", reconciled)
+    providers = ProviderService(ledger=ledger, settings=settings)
     gateway = LlmGateway(
         upstream_base_url=settings.llm_upstream_base_url,
         api_key=settings.llm_api_key,
         ledger=ledger,
         timeout=settings.llm_timeout_seconds,
         metrics=metrics,
+        providers=providers,
     )
     sweeper = IdleSweeper(hub=hub, manager=manager, settings=settings, metrics=metrics)
     await sweeper.start()
@@ -83,6 +86,7 @@ async def build_components(settings: Settings, hub: SessionHub) -> Components:
         client=client,
         manager=manager,
         gateway=gateway,
+        providers=providers,
         metrics=metrics,
         sweeper=sweeper,
         archive=archive,

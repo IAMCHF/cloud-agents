@@ -20,7 +20,14 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.auth import Principal
 from app.ledger.database import Database
-from app.ledger.models import AuditEventRow, LlmUsageRow, SessionRow, TenantRow, UserRow
+from app.ledger.models import (
+    AuditEventRow,
+    LlmProviderRow,
+    LlmUsageRow,
+    SessionRow,
+    TenantRow,
+    UserRow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +93,18 @@ class _AuditRecord:
     session_id: str
     kind: str
     payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ProviderRecord:
+    provider_id: str
+    name: str
+    base_url: str
+    models: tuple[str, ...]
+    enabled: bool
+    api_key_ciphertext: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class Ledger:
@@ -479,6 +498,76 @@ class Ledger:
                 return None
             return _session_record(row)
 
+    async def list_llm_providers(self, *, enabled_only: bool = False) -> list[ProviderRecord]:
+        async with self._database.session() as session:
+            statement = select(LlmProviderRow).order_by(LlmProviderRow.name)
+            if enabled_only:
+                statement = statement.where(LlmProviderRow.enabled.is_(True))
+            result = await session.execute(statement)
+            return [_provider_record(row) for row in result.scalars().all()]
+
+    async def get_llm_provider(self, provider_id: str) -> ProviderRecord | None:
+        async with self._database.session() as session:
+            row = await session.get(LlmProviderRow, provider_id)
+            return None if row is None else _provider_record(row)
+
+    async def create_llm_provider(
+        self,
+        *,
+        provider_id: str,
+        name: str,
+        base_url: str,
+        models: list[str],
+        enabled: bool,
+        api_key_ciphertext: str | None,
+    ) -> ProviderRecord:
+        now = datetime.now(UTC)
+        async with self._database.session() as session, session.begin():
+            row = LlmProviderRow(
+                id=provider_id,
+                name=name,
+                base_url=base_url,
+                models=models,
+                enabled=enabled,
+                api_key_ciphertext=api_key_ciphertext,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            record = _provider_record(row)
+        return record
+
+    async def update_llm_provider(
+        self,
+        provider_id: str,
+        *,
+        name: str,
+        base_url: str,
+        models: list[str],
+        enabled: bool,
+        api_key_ciphertext: str | None,
+    ) -> ProviderRecord | None:
+        async with self._database.session() as session, session.begin():
+            row = await session.get(LlmProviderRow, provider_id)
+            if row is None:
+                return None
+            row.name = name
+            row.base_url = base_url
+            row.models = models
+            row.enabled = enabled
+            row.api_key_ciphertext = api_key_ciphertext
+            row.updated_at = datetime.now(UTC)
+            record = _provider_record(row)
+        return record
+
+    async def delete_llm_provider(self, provider_id: str) -> bool:
+        async with self._database.session() as session, session.begin():
+            row = await session.get(LlmProviderRow, provider_id)
+            if row is None:
+                return False
+            await session.delete(row)
+        return True
+
     async def event_count(self, session_id: str) -> int:
         async with self._database.session() as session:
             result = await session.execute(
@@ -571,4 +660,17 @@ def _user_record(row: UserRow) -> UserRecord:
         email=row.email,
         created_at=row.created_at,
         last_seen_at=row.last_seen_at,
+    )
+
+
+def _provider_record(row: LlmProviderRow) -> ProviderRecord:
+    return ProviderRecord(
+        provider_id=row.id,
+        name=row.name,
+        base_url=row.base_url,
+        models=tuple(str(model) for model in row.models if isinstance(model, str)),
+        enabled=row.enabled,
+        api_key_ciphertext=row.api_key_ciphertext,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )

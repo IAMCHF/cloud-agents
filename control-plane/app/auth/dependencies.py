@@ -54,3 +54,12 @@ async def require_principal(request: Request) -> Principal:
             detail="invalid access token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+
+
+async def require_admin(request: Request) -> Principal:
+    """管理员授权：subject 必须在 ADMIN_SUBJECTS（token 模式默认 P1_OWNER）。"""
+    settings = _settings(request)
+    principal = await require_principal(request)
+    if principal.subject not in settings.admin_subject_set:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return principal

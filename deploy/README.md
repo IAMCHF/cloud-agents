@@ -10,7 +10,7 @@
 
 ## 步骤
 
-1. 复制**仓库根** `.env.example` 为 `.env`（compose 读取 `../.env`），至少填：`P1_AUTH_TOKEN`、`OPENSANDBOX_API_KEY`、`PUBLIC_BASE_URL`（沙箱可达的控制面地址）、`WORKSPACE_HOST_ROOT`、`POSTGRES_PASSWORD`、`SANDBOX_CONFIG_PATH`、`LLM_UPSTREAM_BASE_URL/LLM_API_KEY`；按需配 `SANDBOX_EGRESS_ALLOW`（内部 git/包镜像域名，控制面/网关自动放行）。
+1. 复制**仓库根** `.env.example` 为 `.env`（compose 读取 `../.env`），至少填：`P1_AUTH_TOKEN`、`OPENSANDBOX_API_KEY`、`PUBLIC_BASE_URL`（沙箱可达的控制面地址）、`WORKSPACE_HOST_ROOT`、`POSTGRES_PASSWORD`、`SANDBOX_CONFIG_PATH`、`LLM_UPSTREAM_BASE_URL/LLM_API_KEY`；按需配 `SANDBOX_EGRESS_ALLOW`（内部 git/包镜像域名，控制面/网关自动放行）。多供应商（P5）还需在管理员配置密钥前设置 `LLM_PROVIDER_SECRET_KEY`（base64 32 字节）与 `ADMIN_SUBJECTS`。
 2. 从 `sandbox/opensandbox/config.example.toml` 复制出执行机配置（填 `execd_image`、`eip`、`storage.allowed_host_paths`、`[egress] image`），把绝对路径写进 `SANDBOX_CONFIG_PATH`。`allowed_host_paths` 必须覆盖 `WORKSPACE_HOST_ROOT`，否则创建沙箱会被拒。**`[egress] mode` 必须为 `dns+nft`**——`dns` 模式只拦 DNS，直连 IP 可绕过（2026-11-18 实测）。OpenSandbox 与执行机同机但跑在容器内（compose）时，额外要求 `[server] host = "0.0.0.0"` 且配 `[docker].host_ip`（沙箱 endpoint 用，见示例注释）。
 3. 构建并启动：`docker compose -f deploy/compose.yaml --env-file .env up -d --build`。控制面在 compose 网络内固定用 `http://opensandbox:8080` 访问 OpenSandbox，不要依赖 `.env` 里的本机调试值；opensandbox-server 已 pin `1.2.1`（容器启动时从 PyPI 安装，内网需镜像源或预构建镜像）。
 4. 构建沙箱镜像并让 OpenSandbox 能拉到（`SANDBOX_IMAGE` 指向它）。

@@ -34,5 +34,9 @@ data:
   CREATING_STALE_TIMEOUT_SECONDS: "300"
   LLM_UPSTREAM_BASE_URL: https://api.deepseek.com
   LLM_TIMEOUT_SECONDS: "600"
+  # 管理员 subject（OIDC）；token 模式留空默认 P1_OWNER。
+  ADMIN_SUBJECTS: ""
+  # 供应商 base_url 主机白名单；留空不限制。
+  LLM_UPSTREAM_ALLOW_HOSTS: ""
   CODEX_MODEL: deepseek-flash
   AUDIT_FLUSH_INTERVAL_SECONDS: "0.2"

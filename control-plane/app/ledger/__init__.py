@@ -5,6 +5,7 @@ from app.ledger.models import AuditEventRow, Base, LlmUsageRow, SessionRow, Tena
 from app.ledger.repository import (
     AdmissionRejectedError,
     Ledger,
+    ProviderRecord,
     SessionRecord,
     SessionStateError,
     TenantRecord,
@@ -19,6 +20,7 @@ __all__ = [
     "Database",
     "Ledger",
     "LlmUsageRow",
+    "ProviderRecord",
     "SessionRecord",
     "SessionRow",
     "SessionStateError",

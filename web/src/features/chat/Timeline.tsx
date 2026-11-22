@@ -8,6 +8,7 @@ import {
   FileText,
   Loader2,
   MessageSquare,
+  Paperclip,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -173,6 +174,19 @@ function ItemRow({ item }: { item: ChatItem }) {
         <div className="max-w-[85%] rounded-xl rounded-br-sm border border-border bg-surface-raised px-3.5 py-2.5">
           <p className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">你</p>
           <p className="whitespace-pre-wrap text-sm text-foreground">{item.text}</p>
+          {item.attachments !== undefined && item.attachments.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {item.attachments.map((name) => (
+                <span
+                  key={name}
+                  className="flex items-center gap-1 rounded border border-border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted"
+                >
+                  <Paperclip size={10} aria-hidden="true" />
+                  {name}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
     );

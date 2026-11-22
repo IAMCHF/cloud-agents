@@ -5,10 +5,29 @@ import type { CodexRpcClient, JsonRpcId, JsonRpcMessage } from "../rpc/client";
 
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
 
+/** Web 只暴露两种原生审批策略：逐次请求与完全访问（不改变部署的沙箱模式）。 */
+export type ApprovalPolicy = "on-request" | "never";
+
+export interface ModelOption {
+  model: string;
+  displayName: string;
+  description: string;
+  isDefault: boolean;
+}
+
+/** 输入区附件：图片走 localImage，其他文件走 mention，路径由管理面上传返回。 */
+export interface ComposerAttachment {
+  kind: "image" | "file";
+  name: string;
+  path: string;
+}
+
 export interface ChatItem {
   id: string;
   type: string;
   text: string;
+  /** 用户消息携带的附件名，仅用于展示。 */
+  attachments?: string[];
   /** 原始 Codex item 字段（命令、输出、文件变更等），仅用于展示。 */
   details?: Record<string, unknown>;
 }
@@ -43,8 +62,16 @@ export interface SessionState {
   diff: string;
   approvals: ApprovalRequest[];
   error: string | null;
+  approvalPolicy: ApprovalPolicy;
+  model: string;
+  models: ModelOption[];
+  modelsLoading: boolean;
+  modelsError: string | null;
   connect: () => Promise<void>;
-  send: (text: string) => Promise<void>;
+  send: (text: string, attachments?: ComposerAttachment[]) => Promise<void>;
+  setApprovalPolicy: (policy: ApprovalPolicy) => void;
+  setModel: (model: string) => void;
+  loadModels: (force?: boolean) => Promise<void>;
   decide: (request: ApprovalRequest, decision: ApprovalDecision) => void;
   resumeThread: (threadId: string, clearApprovals?: boolean) => Promise<void>;
   newThread: (clearApprovals?: boolean) => Promise<void>;
@@ -58,7 +85,103 @@ interface ThreadPayload {
   turns?: Array<{ items?: Array<Record<string, unknown>> }>;
 }
 
+const PREFERENCES_KEY = "cloud-agents.composer.preferences";
+
+interface ComposerPreferences {
+  approvalPolicy: ApprovalPolicy;
+  model: string;
+}
+
+function loadPreferences(): ComposerPreferences {
+  const fallback: ComposerPreferences = { approvalPolicy: "on-request", model: "" };
+  if (typeof window === "undefined") {
+    return fallback;
+  }
+  try {
+    const raw = window.localStorage.getItem(PREFERENCES_KEY);
+    if (raw === null) {
+      return fallback;
+    }
+    const parsed = JSON.parse(raw) as Partial<ComposerPreferences>;
+    return {
+      approvalPolicy: parsed.approvalPolicy === "never" ? "never" : "on-request",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function savePreferences(preferences: ComposerPreferences): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+  } catch {
+    // 隐私模式等场景写失败不影响会话。
+  }
+}
+
+/** 线程/轮次共用覆盖参数：模型为空时交给服务端默认。 */
+function threadOverrides(state: SessionState): Record<string, unknown> {
+  const model = state.model.trim();
+  return {
+    approvalPolicy: state.approvalPolicy,
+    ...(model === "" ? {} : { model }),
+  };
+}
+
+function buildInputs(
+  text: string,
+  attachments: ComposerAttachment[],
+): Array<Record<string, unknown>> {
+  const summary = attachments
+    .map((item) => (item.kind === "image" ? `[图片] ${item.name}` : `[文件] ${item.name}`))
+    .join("\n");
+  const message = [text.trim(), summary].filter((part) => part !== "").join("\n\n");
+  const inputs: Array<Record<string, unknown>> = [];
+  if (message !== "") {
+    inputs.push({ type: "text", text: message });
+  }
+  for (const attachment of attachments) {
+    inputs.push(
+      attachment.kind === "image"
+        ? { type: "localImage", path: attachment.path, detail: "auto" }
+        : { type: "mention", name: attachment.name, path: attachment.path },
+    );
+  }
+  return inputs;
+}
+
+function toModelOptions(value: unknown): ModelOption[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const options: ModelOption[] = [];
+  for (const entry of value) {
+    const record = asRecord(entry);
+    if (record.hidden === true) {
+      continue;
+    }
+    const model = asString(record.model) ?? asString(record.id);
+    if (model === null || seen.has(model)) {
+      continue;
+    }
+    seen.add(model);
+    options.push({
+      model,
+      displayName: asString(record.displayName) ?? model,
+      description: asString(record.description) ?? "",
+      isDefault: record.isDefault === true,
+    });
+  }
+  return options;
+}
+
 export function createSessionStore(client: CodexRpcClient): SessionStore {
+  const preferences = loadPreferences();
   const store = createStore<SessionState>()((set, get) => ({
     status: "connecting",
     threadId: null,
@@ -69,6 +192,11 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
     diff: "",
     approvals: [],
     error: null,
+    approvalPolicy: preferences.approvalPolicy,
+    model: preferences.model,
+    models: [],
+    modelsLoading: false,
+    modelsError: null,
 
     async connect(): Promise<void> {
       set({ status: "connecting", error: null });
@@ -92,7 +220,7 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
       }
     },
 
-    async send(text: string): Promise<void> {
+    async send(text: string, attachments: ComposerAttachment[] = []): Promise<void> {
       const { threadId, turnId, items } = get();
       if (threadId === null) {
         throw new Error("会话未就绪");
@@ -100,27 +228,64 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
       if (turnId !== null) {
         throw new Error("上一轮尚未完成");
       }
+      const input = buildInputs(text, attachments);
+      if (input.length === 0) {
+        throw new Error("消息为空");
+      }
+      const displayText = asString(input[0]?.text) ?? text;
       const localItem: ChatItem = {
         id: `local-${Date.now()}`,
         type: "userMessage",
-        text,
+        text: displayText,
+        ...(attachments.length === 0
+          ? {}
+          : { attachments: attachments.map((attachment) => attachment.name) }),
       };
       set({ items: [...items, localItem], error: null, diff: "", plan: [] });
       const threads = get().threads.map((thread) =>
         thread.id === threadId
-          ? { ...thread, preview: text.slice(0, 80), updatedAt: nowSeconds() }
+          ? { ...thread, preview: displayText.slice(0, 80), updatedAt: nowSeconds() }
           : thread,
       );
       set({ threads });
       try {
         const started = await client.request<{ turn?: { id?: string } }>("turn/start", {
           threadId,
-          input: [{ type: "text", text }],
+          input,
+          ...threadOverrides(get()),
         });
         set({ turnId: started.turn?.id ?? null });
       } catch (error) {
         set({ error: toMessage(error) });
         throw error;
+      }
+    },
+
+    setApprovalPolicy(policy: ApprovalPolicy): void {
+      set({ approvalPolicy: policy });
+      savePreferences({ approvalPolicy: policy, model: get().model });
+    },
+
+    setModel(model: string): void {
+      set({ model });
+      savePreferences({ approvalPolicy: get().approvalPolicy, model });
+    },
+
+    async loadModels(force = false): Promise<void> {
+      const { modelsLoading, models } = get();
+      if (modelsLoading || (!force && models.length > 0)) {
+        return;
+      }
+      set({ modelsLoading: true, modelsError: null });
+      try {
+        const result = await client.request<{ data?: unknown[] }>(
+          "model/list",
+          { includeHidden: false, limit: 100 },
+          15_000,
+        );
+        set({ models: toModelOptions(result.data), modelsLoading: false });
+      } catch (error) {
+        set({ modelsLoading: false, modelsError: toMessage(error) });
       }
     },
 
@@ -134,6 +299,7 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
       try {
         const result = await client.request<{ thread?: ThreadPayload }>("thread/resume", {
           threadId,
+          ...threadOverrides(get()),
         });
         const thread = result.thread ?? {};
         const items = (thread.turns ?? []).flatMap((turn) =>
@@ -156,7 +322,10 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
     },
 
     async newThread(clearApprovals = false): Promise<void> {
-      const result = await client.request<{ thread?: { id?: string } }>("thread/start", {});
+      const result = await client.request<{ thread?: { id?: string } }>(
+        "thread/start",
+        threadOverrides(get()),
+      );
       const id = result.thread?.id;
       set({
         status: "open",

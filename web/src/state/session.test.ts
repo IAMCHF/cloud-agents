@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { CodexRpcClient } from "../rpc/client";
 import { FakeTransport } from "../test/fakeTransport";
 import { createSessionStore } from "./session";
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
 
 function setup() {
   const transport = new FakeTransport((message) => {
@@ -116,6 +120,122 @@ describe("session store", () => {
     });
 
     expect(store.getState().turnId).toBeNull();
+  });
+});
+
+describe("session store composer options", () => {
+  it("sends approval policy and model with thread and turn requests", async () => {
+    const { transport, store } = setup();
+    store.getState().setApprovalPolicy("never");
+    store.getState().setModel("deepseek-flash");
+
+    await store.getState().connect();
+    await store.getState().send("hi");
+
+    const sent = transport.sent.map((payload) => JSON.parse(payload) as Record<string, unknown>);
+    const start = sent.find((message) => message.method === "thread/start");
+    expect(start?.params).toMatchObject({ approvalPolicy: "never", model: "deepseek-flash" });
+    const turn = sent.find((message) => message.method === "turn/start");
+    expect(turn?.params).toMatchObject({ approvalPolicy: "never", model: "deepseek-flash" });
+  });
+
+  it("passes approval policy and model when resuming a thread", async () => {
+    const { transport, store } = setup();
+    store.getState().setModel("custom-model");
+
+    await store.getState().resumeThread("thr_old");
+
+    const sent = transport.sent.map((payload) => JSON.parse(payload) as Record<string, unknown>);
+    const resume = sent.find((message) => message.method === "thread/resume");
+    expect(resume?.params).toMatchObject({
+      threadId: "thr_old",
+      approvalPolicy: "on-request",
+      model: "custom-model",
+    });
+  });
+
+  it("sends attachments as native localImage and mention inputs", async () => {
+    const { transport, store } = setup();
+    await store.getState().connect();
+
+    await store.getState().send("看看这些", [
+      { kind: "image", name: "screen.png", path: "/workspace/.cloud-agents/uploads/u/screen.png" },
+      { kind: "file", name: "notes.txt", path: "/workspace/.cloud-agents/uploads/u/notes.txt" },
+    ]);
+
+    const sent = transport.sent.map((payload) => JSON.parse(payload) as Record<string, unknown>);
+    const turn = sent.find((message) => message.method === "turn/start");
+    const input = ((turn?.params ?? {}) as { input?: Array<Record<string, unknown>> }).input ?? [];
+    expect(input[0]).toEqual({
+      type: "text",
+      text: "看看这些\n\n[图片] screen.png\n[文件] notes.txt",
+    });
+    expect(input[1]).toEqual({
+      type: "localImage",
+      path: "/workspace/.cloud-agents/uploads/u/screen.png",
+      detail: "auto",
+    });
+    expect(input[2]).toEqual({
+      type: "mention",
+      name: "notes.txt",
+      path: "/workspace/.cloud-agents/uploads/u/notes.txt",
+    });
+    expect(store.getState().items.at(-1)?.attachments).toEqual(["screen.png", "notes.txt"]);
+  });
+
+  it("loads and filters the native model list", async () => {
+    const transport = new FakeTransport((message) => {
+      if (message.method === "model/list") {
+        return {
+          id: message.id,
+          result: {
+            data: [
+              { model: "default-model", displayName: "Default", isDefault: true },
+              { model: "hidden-model", displayName: "Hidden", hidden: true, isDefault: false },
+              { model: "default-model", displayName: "Duplicate", isDefault: false },
+            ],
+          },
+        };
+      }
+      return undefined;
+    });
+    const store = createSessionStore(new CodexRpcClient(transport));
+
+    await store.getState().loadModels();
+
+    expect(store.getState().models).toEqual([
+      {
+        model: "default-model",
+        displayName: "Default",
+        description: "",
+        isDefault: true,
+      },
+    ]);
+  });
+
+  it("persists and restores composer preferences", () => {
+    window.localStorage.setItem(
+      "cloud-agents.composer.preferences",
+      JSON.stringify({ approvalPolicy: "never", model: "saved-model" }),
+    );
+    const { store } = setup();
+
+    expect(store.getState().approvalPolicy).toBe("never");
+    expect(store.getState().model).toBe("saved-model");
+
+    store.getState().setApprovalPolicy("on-request");
+    store.getState().setModel("next-model");
+
+    expect(
+      JSON.parse(window.localStorage.getItem("cloud-agents.composer.preferences") ?? "{}"),
+    ).toEqual({ approvalPolicy: "on-request", model: "next-model" });
+  });
+
+  it("rejects an empty message when no attachments are provided", async () => {
+    const { store } = setup();
+    await store.getState().connect();
+
+    await expect(store.getState().send("   ")).rejects.toThrow("消息为空");
   });
 });
 

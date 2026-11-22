@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,11 +64,14 @@ describe("ChatView interactions", () => {
     render(<ChatView store={store} />);
 
     await userEvent.type(screen.getByLabelText("任务描述"), "补一个回归测试");
+    expect(screen.getByRole("button", { name: /发送/ })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: /发送/ }));
 
-    const sent = transport.sent.map((payload) => JSON.parse(payload) as Record<string, unknown>);
-    const turn = sent.find((message) => message.method === "turn/start");
-    expect(turn?.params).toMatchObject({ threadId: "thr_1" });
+    await waitFor(() => {
+      const sent = transport.sent.map((payload) => JSON.parse(payload) as Record<string, unknown>);
+      const turn = sent.find((message) => message.method === "turn/start");
+      expect(turn?.params).toMatchObject({ threadId: "thr_1" });
+    });
   });
 
   it("shows protocol errors and file approval prompts", () => {

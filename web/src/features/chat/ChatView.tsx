@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useStore } from "zustand";
-import type { SessionStore } from "../../state/session";
+import type { ComposerAttachment, SessionStore } from "../../state/session";
 import { Composer } from "./Composer";
 import { Inspector, type InspectorPanel } from "./Inspector";
 import { TaskHeader } from "./TaskHeader";
@@ -29,20 +29,18 @@ export function ChatView({
   const threadId = useStore(store, (state) => state.threadId);
   const plan = useStore(store, (state) => state.plan);
   const diff = useStore(store, (state) => state.diff);
+  const approvalPolicy = useStore(store, (state) => state.approvalPolicy);
+  const model = useStore(store, (state) => state.model);
+  const models = useStore(store, (state) => state.models);
+  const modelsLoading = useStore(store, (state) => state.modelsLoading);
+  const modelsError = useStore(store, (state) => state.modelsError);
   const [draft, setDraft] = useState("");
   const [panel, setPanel] = useState<InspectorPanel>("diff");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const submit = () => {
-    const text = draft.trim();
-    if (text === "") {
-      return;
-    }
+  const submit = async (text: string, attachments: ComposerAttachment[]): Promise<void> => {
+    await store.getState().send(text, attachments);
     setDraft("");
-    void store
-      .getState()
-      .send(text)
-      .catch(() => undefined);
   };
 
   const selectThread = (id: string) => {
@@ -133,8 +131,25 @@ export function ChatView({
             draft={draft}
             status={status}
             turnId={turnId}
-            onChange={setDraft}
+            sessionId={sessionId}
+            token={token}
+            httpOrigin={httpOrigin}
+            approvalPolicy={approvalPolicy}
+            model={model}
+            models={models}
+            modelsLoading={modelsLoading}
+            modelsError={modelsError}
+            onDraftChange={setDraft}
             onSend={submit}
+            onApprovalPolicyChange={(policy) => {
+              store.getState().setApprovalPolicy(policy);
+            }}
+            onModelChange={(value) => {
+              store.getState().setModel(value);
+            }}
+            onLoadModels={() => {
+              void store.getState().loadModels();
+            }}
           />
         </main>
         <Inspector

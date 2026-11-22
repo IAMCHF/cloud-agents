@@ -1,6 +1,7 @@
-/** 右侧检查器：变更 / 终端 / 文件 / 预览。 */
+/** 右侧检查器：变更 / 终端 / 文件 / 预览；可关闭、可拖拽调宽。 */
 
-import { FileCode2, MonitorPlay, TerminalSquare } from "lucide-react";
+import { FileCode2, MonitorPlay, TerminalSquare, X } from "lucide-react";
+import type { PointerEvent } from "react";
 import { PreviewPanel } from "../preview/PreviewPanel";
 import { FilePanel } from "../terminal/FilePanel";
 import { TerminalPanel } from "../terminal/TerminalPanel";
@@ -22,7 +23,10 @@ export function Inspector({
   token,
   wsOrigin,
   httpOrigin,
+  width,
   onPanelChange,
+  onClose,
+  onResizeStart,
 }: {
   panel: InspectorPanel;
   turnId: string | null;
@@ -31,10 +35,22 @@ export function Inspector({
   token?: string | undefined;
   wsOrigin?: string | undefined;
   httpOrigin?: string | undefined;
+  width: number;
   onPanelChange: (panel: InspectorPanel) => void;
+  onClose: () => void;
+  onResizeStart: (event: PointerEvent<HTMLDivElement>) => void;
 }) {
   return (
-    <aside className="hidden w-[42%] min-w-[360px] max-w-[640px] shrink-0 flex-col border-l border-border bg-surface/20 lg:flex">
+    <aside
+      style={{ width }}
+      className="relative hidden shrink-0 flex-col border-l border-border bg-surface/20 lg:flex"
+    >
+      <hr
+        aria-label="调整检查器宽度"
+        aria-orientation="vertical"
+        className="absolute left-0 top-0 z-10 m-0 h-full w-1 cursor-col-resize border-0 hover:bg-accent/40"
+        onPointerDown={onResizeStart}
+      />
       <div className="flex items-center gap-1 border-b border-border px-3 py-2 text-xs">
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -72,6 +88,14 @@ export function Inspector({
         <span className="ml-auto text-[10px] text-muted">
           {turnId === null ? "上一轮" : "本轮"}
         </span>
+        <button
+          type="button"
+          aria-label="关闭检查器"
+          className="rounded p-1 text-muted hover:bg-surface-raised hover:text-foreground"
+          onClick={onClose}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
       </div>
       <div className="min-h-0 flex-1">
         {panel === "diff" ? (

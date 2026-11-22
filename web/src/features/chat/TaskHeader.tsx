@@ -1,6 +1,6 @@
-/** 任务头：品牌、线程、连接/执行状态与移动端侧栏入口。 */
+/** 任务头：品牌、线程、连接/执行状态与移动端入口。 */
 
-import { Menu, Plus, Sparkles } from "lucide-react";
+import { Menu, Plus, Settings, Sparkles } from "lucide-react";
 
 const STATUS_LABEL: Record<string, string> = {
   connecting: "连接中",
@@ -16,6 +16,7 @@ export function TaskHeader({
   sessionShort,
   onOpenSidebar,
   onNewTask,
+  onOpenSettings,
 }: {
   status: string;
   turnId: string | null;
@@ -23,6 +24,7 @@ export function TaskHeader({
   sessionShort: string | null;
   onOpenSidebar: () => void;
   onNewTask: () => void;
+  onOpenSettings: () => void;
 }) {
   const running = turnId !== null;
   return (
@@ -64,6 +66,15 @@ export function TaskHeader({
           ) : null}
           {running ? "执行中" : "空闲"}
         </span>
+        <button
+          type="button"
+          aria-label="打开设置"
+          title="设置"
+          className="rounded p-1.5 text-muted hover:bg-surface-raised hover:text-foreground"
+          onClick={onOpenSettings}
+        >
+          <Settings size={15} aria-hidden="true" />
+        </button>
         <button
           type="button"
           aria-label="新建任务"

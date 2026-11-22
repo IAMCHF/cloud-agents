@@ -94,20 +94,20 @@ export function Timeline({
 
 function EmptyState({ onSuggestion }: { onSuggestion: (text: string) => void }) {
   return (
-    <div className="mx-auto mt-10 max-w-xl text-center">
-      <div className="mx-auto mb-4 flex size-11 items-center justify-center rounded-xl border border-border bg-surface-raised">
-        <MessageSquare size={20} className="text-accent" aria-hidden="true" />
+    <div className="mx-auto mt-14 max-w-xl text-center">
+      <div className="mx-auto mb-5 flex size-12 items-center justify-center rounded-2xl border border-border bg-surface-raised shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+        <MessageSquare size={21} className="text-accent" aria-hidden="true" />
       </div>
-      <h2 className="text-base font-semibold text-foreground">开始一个任务</h2>
-      <p className="mt-1 text-sm text-muted">
-        描述一个编码任务，云端沙箱会执行它；需要命令或写文件时会先请求你的审批。
+      <h2 className="text-xl font-semibold tracking-tight text-foreground">你想让我们构建什么？</h2>
+      <p className="mt-2 text-sm text-muted">
+        描述一个编码任务，云端沙箱会执行它；命令与文件改动按你选择的审批策略处理。
       </p>
-      <div className="mt-5 space-y-2 text-left">
+      <div className="mt-6 space-y-2 text-left">
         {SUGGESTIONS.map((text) => (
           <button
             key={text}
             type="button"
-            className="flex w-full items-center gap-2 rounded-lg border border-border bg-surface/60 px-3 py-2 text-xs text-muted transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-foreground"
+            className="flex w-full items-center gap-2 rounded-xl border border-border bg-surface/50 px-3 py-2.5 text-xs text-muted transition-colors hover:border-border-strong hover:bg-surface-raised hover:text-foreground"
             onClick={() => {
               onSuggestion(text);
             }}

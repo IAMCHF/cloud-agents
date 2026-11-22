@@ -184,6 +184,56 @@ describe("ChatView task timeline", () => {
   });
 });
 
+describe("ChatView settings and provider models", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the settings dialog from the header", async () => {
+    const { store } = setup();
+    render(<ChatView store={store} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "打开设置" }));
+
+    expect(screen.getByRole("dialog", { name: "设置" })).toBeInTheDocument();
+  });
+
+  it("merges provider models into the model menu", async () => {
+    const { store } = setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/api/models")) {
+          return new Response(
+            JSON.stringify({
+              models: [{ model: "provider-a", provider_id: "prov-1", provider_name: "Provider A" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ entries: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    render(
+      <ChatView
+        store={store}
+        sessionId="s1"
+        token="t1"
+        wsOrigin="ws://cp:8000"
+        httpOrigin="http://cp:8000"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "选择模型" }));
+
+    expect(await screen.findByRole("menuitem", { name: /provider-a/ })).toBeInTheDocument();
+  });
+});
+
 describe("ChatView side panels", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

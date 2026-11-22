@@ -374,25 +374,24 @@ export function Composer({
                           setModelOpen(false);
                         }}
                       />
+                      {models.map((option) => (
+                        <MenuOption
+                          key={option.model}
+                          label={option.displayName}
+                          description={option.description || option.model}
+                          active={model === option.model}
+                          onClick={() => {
+                            onModelChange(option.model);
+                            setModelOpen(false);
+                          }}
+                        />
+                      ))}
                       {modelsLoading ? (
                         <p className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted">
                           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
                           正在加载模型…
                         </p>
-                      ) : (
-                        models.map((option) => (
-                          <MenuOption
-                            key={option.model}
-                            label={option.displayName}
-                            description={option.description || option.model}
-                            active={model === option.model}
-                            onClick={() => {
-                              onModelChange(option.model);
-                              setModelOpen(false);
-                            }}
-                          />
-                        ))
-                      )}
+                      ) : null}
                       {modelsError !== null ? (
                         <div className="px-2.5 py-2 text-[11px] text-warning">
                           <p>模型列表不可用：{modelsError}</p>

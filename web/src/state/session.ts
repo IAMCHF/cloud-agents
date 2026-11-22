@@ -257,6 +257,20 @@ export function createSessionStore(client: CodexRpcClient): SessionStore {
 function upsertItem(items: ChatItem[], item: ChatItem): ChatItem[] {
   const index = items.findIndex((existing) => existing.id === item.id);
   if (index === -1) {
+    // 服务端会回显用户消息；用它替换发送时的本地乐观项，避免同一条消息出现两次。
+    if (item.type === "userMessage") {
+      const optimistic = items.findIndex(
+        (existing) =>
+          existing.type === "userMessage" &&
+          existing.id.startsWith("local-") &&
+          existing.text === item.text,
+      );
+      if (optimistic !== -1) {
+        const next = [...items];
+        next[optimistic] = item;
+        return next;
+      }
+    }
     return [...items, item];
   }
   const next = [...items];

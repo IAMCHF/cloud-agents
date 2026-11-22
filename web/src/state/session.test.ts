@@ -61,6 +61,25 @@ describe("session store", () => {
     expect(item?.text).toBe("Hello");
   });
 
+  it("deduplicates the server echo of the optimistic user message", async () => {
+    const { transport, store } = setup();
+    await store.getState().connect();
+    await store.getState().send("补一个回归测试");
+
+    transport.emit({
+      method: "item/completed",
+      params: {
+        item: { id: "server-user-1", type: "userMessage", text: "补一个回归测试" },
+      },
+    });
+
+    const echoed = store
+      .getState()
+      .items.filter((entry) => entry.type === "userMessage" && entry.text === "补一个回归测试");
+    expect(echoed).toHaveLength(1);
+    expect(echoed[0]?.id).toBe("server-user-1");
+  });
+
   it("tracks approvals and responds with the chosen decision", async () => {
     const { transport, store } = setup();
     await store.getState().connect();

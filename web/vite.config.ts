@@ -6,6 +6,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    // 本地开发同源代理：/api 与 /ws 直连 kind Ingress，避免浏览器对 nip.io 走系统代理。
+    proxy: {
+      "/api": { target: "http://127.0.0.1" },
+      "/ws": { target: "ws://127.0.0.1", ws: true },
+    },
   },
   test: {
     environment: "jsdom",

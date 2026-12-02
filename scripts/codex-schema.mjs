@@ -5,7 +5,7 @@
  *   pnpm codex:schema          # 重新生成（schema + TS）
  *   pnpm codex:schema:check    # 漂移校验：与仓库内产物比对，不一致则退出 1
  *
- * 与客户端 yice-agent 的 generate-codex-schema.ps1 同流程（版本校验 + 必需产物校验 + 清理过期文件），
+ * 与内部客户端的 generate-codex-schema.ps1 同流程（版本校验 + 必需产物校验 + 清理过期文件），
  * 差别是跨平台（Node，CI 可用 Linux 二进制）且不含 PowerShell/Windows 依赖。
  */
 import { execFile } from "node:child_process";

@@ -6,7 +6,7 @@ React 19 + TypeScript + Vite + Tailwind CSS 4 + @assistant-ui/react + Zustand。
 
 - **协议类型唯一来源 `src/codex/`**：T2 用 pin 版本 codex 的 `generate-json-schema` 产物 + json-schema-to-typescript 生成，禁止手写协议类型或另造事件模型。
 - **协议只用原生 Codex JSON-RPC**；不新增自定义事件、不在前端做服务端语义（重连/重放由桥接与控制面负责）。
-- 组件可从 yice-agent 直接拷贝（同团队），**测试一并拷**；重复拷贝同一实现前先看能否复用，jscpd 会拦跨文件克隆。
+- 组件可从内部客户端项目直接拷贝（同团队），**测试一并拷**；重复拷贝同一实现前先看能否复用，jscpd 会拦跨文件克隆。
 - 状态只用 Zustand（REST 增多再评 TanStack Query），不引第二套全局状态库；样式只用 Tailwind，不引 UI 组件库（shadcn 已弃）。
 - 不把任何密钥/内网地址写进前端代码或构建产物。
 

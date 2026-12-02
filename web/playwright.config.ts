@@ -8,7 +8,8 @@ export default defineConfig({
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
     baseURL: "http://127.0.0.1:5174",
-    channel: "msedge",
+    // Linux CI 无 Edge；本地沿用 msedge（与客户端环境一致）。
+    ...(process.env.CI ? {} : { channel: "msedge" }),
     headless: true,
     trace: "retain-on-failure",
   },

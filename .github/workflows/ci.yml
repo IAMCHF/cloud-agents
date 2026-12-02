@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, master, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  control-plane:
+    name: control-plane (ruff / mypy / pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: control-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: control-plane/uv.lock
+      - name: Install dependencies
+        run: uv sync --all-groups --frozen
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+      - name: Mypy
+        run: uv run mypy .
+      - name: Pytest (coverage gate 80%)
+        run: uv run pytest
+
+  web:
+    name: web (biome / tsc / vitest / build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Biome
+        run: pnpm -C web run lint
+      - name: Typecheck
+        run: pnpm -C web run typecheck
+      - name: Vitest with coverage
+        run: pnpm -C web run test:cov
+      - name: Build
+        run: pnpm -C web run build
+
+  protocol-and-dup:
+    name: protocol drift / clone detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Codex schema drift
+        run: pnpm run check:codex
+      - name: Clone detection (jscpd)
+        run: pnpm run check:dup
+
+  e2e:
+    name: e2e (mock golden path)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: control-plane/uv.lock
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install control-plane dependencies
+        run: uv sync --all-groups --frozen
+        working-directory: control-plane
+      - name: Install Playwright chromium
+        run: pnpm -C web exec playwright install --with-deps chromium
+      - name: Golden path (mock stack)
+        run: pnpm -C web run e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7

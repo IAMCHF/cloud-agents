@@ -128,7 +128,7 @@ docs/                 方案与实施计划；docs/tests/ 测试指南与验收�
 ## 质量与测试
 
 - CI（GitHub Actions，[ci.yml](.github/workflows/ci.yml)）四个 job：`control-plane`（ruff/format/mypy/pytest）、`web`（biome/tsc/vitest --coverage/build）、`protocol-and-dup`（codex schema 漂移 + jscpd 克隆检测）、`e2e`（Playwright mock 金路径，无需 Docker 与凭据）。
-- 覆盖率门槛：控制面 80%（当前约 83%）；Web lines/functions/statements 80、branches 70（当前约 75%，目标统一到 80）。
+- 覆盖率门槛：控制面与 Web 均为 80%（当前控制面约 83%、Web 约 90%，分支 80.6%）。
 - 桥接集成测试走真实链路 + fake codex（不 mock 掉被测代码）；生命周期冒烟在无 Docker 环境自动跳过。
 - 协议契约产物（codex schema 与生成的 TS 绑定）入库，CI 校验与 pin 版本一致。
 

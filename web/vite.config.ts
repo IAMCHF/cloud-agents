@@ -30,11 +30,11 @@ export default defineConfig({
         "src/codex/generated/**",
         "src/codex/schema/**",
       ],
-      // 分支覆盖率 70 起步（当前实际值），先防回退，提到 80 见实施计划 §7 L9。
+      // 覆盖率门槛 80%：2026-12-02 补齐 WorkspaceEntry/OIDC/TaskSidebar 等测试后分支回到 80。
       thresholds: {
         lines: 80,
         functions: 80,
-        branches: 70,
+        branches: 80,
         statements: 80,
       },
     },

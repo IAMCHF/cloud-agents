@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexRpcClient } from "../rpc/client";
 import { FakeTransport } from "../test/fakeTransport";
 import { createSessionStore } from "./session";
@@ -402,5 +402,200 @@ describe("session store robustness", () => {
     await store.getState().send("first");
 
     await expect(store.getState().send("second")).rejects.toThrow("上一轮尚未完成");
+  });
+});
+
+describe("session store hidden branches", () => {
+  it("starts a fresh thread when the server has no history", async () => {
+    const transport = new FakeTransport((message) => {
+      if (message.method === "initialize") {
+        return { id: message.id, result: {} };
+      }
+      if (message.method === "thread/list") {
+        return { id: message.id, result: {} };
+      }
+      if (message.method === "thread/start") {
+        return { id: message.id, result: { thread: {} } };
+      }
+      return undefined;
+    });
+    const store = createSessionStore(new CodexRpcClient(transport));
+
+    await store.getState().connect();
+
+    expect(store.getState().status).toBe("open");
+    expect(store.getState().threadId).toBeNull();
+    expect(transport.sent.some((payload) => payload.includes("thread/start"))).toBe(true);
+  });
+
+  it("keeps or clears approvals when resuming and starting threads", async () => {
+    const { transport, store } = setup();
+    transport.emit({
+      id: "approval-1",
+      method: "item/commandExecution/requestApproval",
+      params: { command: "ls" },
+    });
+    expect(store.getState().approvals).toHaveLength(1);
+
+    await store.getState().resumeThread("thr_old");
+    expect(store.getState().approvals).toHaveLength(1);
+
+    await store.getState().newThread(true);
+    expect(store.getState().approvals).toHaveLength(0);
+  });
+
+  it("reports turn start failures", async () => {
+    const transport = new FakeTransport((message) => {
+      if (message.method === "initialize") {
+        return { id: message.id, result: {} };
+      }
+      if (message.method === "thread/list") {
+        return { id: message.id, result: { data: [{ id: "thr_1" }] } };
+      }
+      if (message.method === "thread/resume") {
+        return { id: message.id, result: { thread: { id: "thr_1" } } };
+      }
+      if (message.method === "turn/start") {
+        return { id: message.id, error: { code: -32000, message: "模型不可用" } };
+      }
+      return undefined;
+    });
+    const store = createSessionStore(new CodexRpcClient(transport));
+    await store.getState().connect();
+
+    await expect(store.getState().send("hi")).rejects.toThrow("模型不可用");
+    expect(store.getState().error).toBe("模型不可用");
+  });
+
+  it("caches the model catalogue and reloads on demand", async () => {
+    const transport = new FakeTransport((message) => {
+      if (message.method === "model/list") {
+        return { id: message.id, result: { data: [{ model: "m1" }] } };
+      }
+      return undefined;
+    });
+    const store = createSessionStore(new CodexRpcClient(transport));
+
+    await store.getState().loadModels();
+    await store.getState().loadModels();
+    expect(transport.sent.filter((payload) => payload.includes("model/list"))).toHaveLength(1);
+
+    await store.getState().loadModels(true);
+    expect(transport.sent.filter((payload) => payload.includes("model/list"))).toHaveLength(2);
+  });
+
+  it("records model catalogue failures and tolerates odd payloads", async () => {
+    const failing = new FakeTransport((message) => {
+      if (message.method === "model/list") {
+        return { id: message.id, error: { code: -32000, message: "模型列表不可用" } };
+      }
+      return undefined;
+    });
+    const failingStore = createSessionStore(new CodexRpcClient(failing));
+    await failingStore.getState().loadModels();
+    expect(failingStore.getState().modelsError).toBe("模型列表不可用");
+
+    const odd = new FakeTransport((message) => {
+      if (message.method === "model/list") {
+        return { id: message.id, result: { data: { nope: true } } };
+      }
+      return undefined;
+    });
+    const oddStore = createSessionStore(new CodexRpcClient(odd));
+    await oddStore.getState().loadModels();
+    expect(oddStore.getState().models).toEqual([]);
+
+    const fallback = new FakeTransport((message) => {
+      if (message.method === "model/list") {
+        return {
+          id: message.id,
+          result: { data: [{ id: "by-id", description: "说明" }] },
+        };
+      }
+      return undefined;
+    });
+    const fallbackStore = createSessionStore(new CodexRpcClient(fallback));
+    await fallbackStore.getState().loadModels();
+    expect(fallbackStore.getState().models).toEqual([
+      { model: "by-id", displayName: "by-id", description: "说明", isDefault: false },
+    ]);
+  });
+
+  it("reduces turn/started notifications and ignores malformed payloads", async () => {
+    const { transport, store } = setup();
+    await store.getState().connect();
+
+    transport.emit({ method: "turn/started", params: { turn: { id: "turn_2" } } });
+    expect(store.getState().turnId).toBe("turn_2");
+    expect(store.getState().status).toBe("open");
+
+    transport.emit({ method: "turn/diff/updated", params: { diff: 42 } });
+    expect(store.getState().diff).toBe("");
+
+    transport.emit({
+      method: "turn/plan/updated",
+      params: { plan: [{ status: "weird" }, "invalid", { step: "测试", status: "pending" }] },
+    });
+    expect(store.getState().plan).toEqual([{ status: "pending", step: "测试" }]);
+  });
+
+  it("joins content parts and skips non-string text", () => {
+    const { transport, store } = setup();
+
+    transport.emit({
+      method: "item/completed",
+      params: {
+        item: {
+          id: "item_content",
+          type: "agentMessage",
+          content: [{ text: "第一段" }, { text: 2 }, { note: "无文本" }],
+        },
+      },
+    });
+
+    const item = store.getState().items.find((entry) => entry.id === "item_content");
+    expect(item?.text).toBe("第一段");
+  });
+
+  it("creates items for unknown deltas and ignores deltas without ids", () => {
+    const { transport, store } = setup();
+
+    transport.emit({
+      method: "item/agentMessage/delta",
+      params: { itemId: "item_new", delta: "hello" },
+    });
+    expect(store.getState().items.map((item) => item.text)).toEqual(["hello"]);
+
+    transport.emit({ method: "item/agentMessage/delta", params: { delta: "ignored" } });
+    expect(store.getState().items).toHaveLength(1);
+  });
+
+  it("updates instead of duplicating repeated thread notifications", () => {
+    const { transport, store } = setup();
+
+    transport.emit({ method: "thread/started", params: { threadId: "thr_2" } });
+    transport.emit({ method: "thread/started", params: { threadId: "thr_2" } });
+
+    expect(store.getState().threads.filter((thread) => thread.id === "thr_2")).toHaveLength(1);
+  });
+
+  it("falls back to default preferences when storage is corrupted", () => {
+    window.localStorage.setItem("cloud-agents.composer.preferences", "{broken");
+    const { store } = setup();
+
+    expect(store.getState().approvalPolicy).toBe("on-request");
+    expect(store.getState().model).toBe("");
+  });
+
+  it("ignores preference write failures", () => {
+    const { store } = setup();
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+
+    store.getState().setModel("next-model");
+
+    expect(store.getState().model).toBe("next-model");
+    spy.mockRestore();
   });
 });
